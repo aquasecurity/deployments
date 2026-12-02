@@ -180,6 +180,96 @@ kubectl apply -f https://raw.githubusercontent.com/aquasecurity/deployments/2022
 kubectl apply -f https://raw.githubusercontent.com/aquasecurity/deployments/2022.4/server/kubernetes_and_openshift/manifests/aqua_csp_007_networking/openshift_route/aqua-web-route.yaml
 ```
 
+## Forensic artifact storage
+
+Malware files and selective memory dumps can be kept in a bucket you own - AWS S3 or an
+S3-compatible store such as MinIO. The bucket, its credentials and the network opening to reach it
+are yours; Aqua never stores a credential value in its database, and there is nothing to configure
+in the console. These manifest values **are** the configuration, and the console shows them
+read-only under **Administration -> Settings -> Enforcers -> Forensic Artifacts**, with a Test
+Connection button.
+
+**Step 1. Set the storage values on the Console and the Gateway.**
+
+Uncomment and fill the forensic-storage block at the end of
+`aqua_csp_004_configMaps/aqua_server.yaml`. The Console and the Gateway both read that ConfigMap, so
+one edit covers both.
+
+The minimum, on AWS with a pod role (IRSA or an instance role) carrying the bucket permissions:
+
+```yaml
+  AQUA_CENTRAL_BUCKET_NAME: "acme-forensics"
+  AQUA_PLATFORM_REGION: "us-west-2"
+```
+
+For an S3-compatible store:
+
+```yaml
+  AQUA_CENTRAL_BUCKET_NAME: "acme-forensics"
+  AQUA_S3_ENDPOINT_URL: "https://s3.storage.corp.local:9000"
+  AQUA_S3_FORCE_PATH_STYLE: "true"
+```
+
+**Step 2 (only if you are not using a pod role). Create the credentials secret.**
+
+```shell
+cat > credentials <<'EOF'
+[default]
+aws_access_key_id = ...
+aws_secret_access_key = ...
+EOF
+
+kubectl create secret generic aqua-forensic-credentials -n aqua --from-file=credentials
+```
+
+Add to the ConfigMap:
+
+```yaml
+  AWS_SHARED_CREDENTIALS_FILE: "/etc/aqua/forensic-credentials/credentials"
+```
+
+and mount the secret on **both** the `aqua-web` and the `aqua-gateway` containers in
+`aqua_csp_006_server_deployment/`:
+
+```yaml
+        volumeMounts:
+        - name: aqua-forensic-credentials
+          mountPath: /etc/aqua/forensic-credentials
+          readOnly: true
+      volumes:
+      - name: aqua-forensic-credentials
+        secret:
+          secretName: aqua-forensic-credentials
+          defaultMode: 0400
+```
+
+> Mount the credentials as a **file**, as above. An access key set as `AWS_ACCESS_KEY_ID` /
+> `AWS_SECRET_ACCESS_KEY` also works, but it is read once when the AWS session is built, so rotating
+> the secret has no effect until the Console and the Gateway are restarted. A mounted file is re-read
+> within five minutes, with no restart.
+
+**Step 3. What the bucket policy needs.**
+
+Write, read and tag. `s3:ListBucket` is **not** required and the connection test does not use it - a
+least-privilege bucket answers 403 rather than 404 for a missing object, which the console handles.
+Delete is not required either; the connection test's test object is left behind if the policy forbids
+removing it.
+
+**Step 4. The upload path needs Envoy.**
+
+Enforcers do not write to the bucket. The Gateway hands an enforcer a presigned URL whose host has
+been replaced by the Aqua endpoint the enforcer already talks to, so no worker node needs a route to
+object storage. That endpoint is whatever `AQUA_SERVER` on the enforcer points at, and it **must be
+the Envoy service** - see [Use an Ingress (Envoy)](#use-an-ingress-envoy). The Gateway itself serves
+gRPC on 8443 and does not terminate the upload, so an installation without Envoy collects nothing.
+
+Downloads are unaffected either way: the console presigns a GET and the analyst's browser fetches it
+directly from the store.
+
+**Network.** The Console pod, the Envoy pod and the analyst's browser each need to reach the bucket
+endpoint, directly or through `HTTPS_PROXY`. Worker nodes do not. The Envoy container is deliberately
+given no credentials - it forwards a PUT the Gateway already signed and signs nothing itself.
+
 ## Automate Server deployment using Aquactl
 Aquactl is the command-line utility to automate the deployment steps mentioned in the section, [Deploy Aqua server using Manifests](#deploy-aqua-server-using-manifests). Command shown in this section creates (downloads) manifests (yaml files) quickly and prepares them for the Aqua Server deployment.
 

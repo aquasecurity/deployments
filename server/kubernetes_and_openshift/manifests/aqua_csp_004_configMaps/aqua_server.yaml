@@ -105,3 +105,47 @@ data:
 
   # Set this to 1 to establish mTLS connection with aqua offline cybercenter
   #OFFLINE_CC_MTLS_ENABLE: "1"
+
+  # ---------------------------------------------------------------------------
+  # Forensic artifact storage (self-hosted only).
+  #
+  # Malware files and selective memory dumps are written to a bucket you own -
+  # AWS S3 or an S3-compatible store such as MinIO. Nothing is configured in the
+  # Aqua console; these values are the configuration, and the console shows them
+  # read-only under Administration -> Settings -> Enforcers -> Forensic Artifacts.
+  #
+  # The same block must also be set on the Gateway. The Envoy container gets the
+  # routing values only and NO credentials - it forwards a PUT the Gateway already
+  # signed and signs nothing itself.
+  #
+  # See the README section "Forensic artifact storage" for the credentials secret
+  # and the volume mount that goes with it.
+  # ---------------------------------------------------------------------------
+
+  # Bucket name. Setting this is what turns the feature on.
+  #AQUA_CENTRAL_BUCKET_NAME: "acme-forensics"
+
+  # Region the bucket lives in. Required for AWS S3.
+  #AQUA_PLATFORM_REGION: "us-west-2"
+
+  # Endpoint of an S3-compatible store. Leave unset for AWS S3.
+  #AQUA_S3_ENDPOINT_URL: "https://s3.storage.corp.local:9000"
+
+  # Address the bucket as a path segment rather than a hostname. Defaults to true
+  # whenever an endpoint is set. Most S3-compatible stores need it, because they
+  # have no wildcard DNS; AWS needs it when the bucket name contains a dot.
+  #AQUA_S3_FORCE_PATH_STYLE: "true"
+
+  # Verify the store's TLS certificate. Leave unset to keep verification on.
+  #AQUA_S3_TLS_VERIFY: "true"
+
+  # An internal certificate authority for the store, as a file you mount.
+  #AQUA_S3_CA_BUNDLE: "/etc/aqua/forensic-ca/ca.pem"
+
+  # Credentials. Prefer a pod role, where there is nothing to set here and nothing
+  # to rotate. Otherwise mount a shared credentials file and point at it - a
+  # replaced file is picked up within five minutes with no pod restart.
+  # An access key set as AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY also works, but
+  # it is read once when the AWS session is built, so rotating it needs a restart
+  # of the Console and the Gateway.
+  #AWS_SHARED_CREDENTIALS_FILE: "/etc/aqua/forensic-credentials/credentials"
