@@ -39,6 +39,30 @@ spec:
         env:
         - name: ENVOY_UID
           value: "0"
+        # Forensic artifact storage: Envoy needs the routing values of its own,
+        # because its entrypoint generates the two upload routes from them. Without
+        # them the generator exits early and no upload route exists, so enforcers
+        # collect nothing even though the Console and the Gateway are configured.
+        # Use the same values as in aqua_csp_004_configMaps/aqua_server.yaml and give
+        # Envoy NO credentials - it forwards a PUT the Gateway already signed.
+        # See the README section "Forensic artifact storage".
+        #- name: AQUA_CENTRAL_BUCKET_NAME
+        #  value: "acme-forensics"
+        #- name: AQUA_PLATFORM_REGION
+        #  value: "us-west-2"
+        #- name: AQUA_S3_ENDPOINT_URL
+        #  value: "https://s3.storage.corp.local:9000"
+        #- name: AQUA_S3_FORCE_PATH_STYLE
+        #  value: "true"
+        #- name: AQUA_S3_TLS_VERIFY
+        #  value: "true"
+        #- name: AQUA_S3_CA_BUNDLE
+        #  value: "/etc/aqua/forensic-ca/ca.pem"
+        # us-east-1 only, and it must carry the SAME value here and on the Console
+        # and the Gateway. They sign the URL, Envoy rewrites the Host; if the two
+        # disagree the signature does not match and every upload fails with 403.
+        #- name: AWS_S3_US_EAST_1_REGIONAL_ENDPOINT
+        #  value: "regional"
         imagePullPolicy: IfNotPresent
         ports:
         - name: https
