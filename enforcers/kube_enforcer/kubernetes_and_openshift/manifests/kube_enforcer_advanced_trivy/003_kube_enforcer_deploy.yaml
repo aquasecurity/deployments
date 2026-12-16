@@ -45,6 +45,7 @@ spec:
             httpGet:
               path: /readyz
               port: 8080
+            timeoutSeconds: 5
           ports:
             - containerPort: 8449
             - containerPort: 8442
