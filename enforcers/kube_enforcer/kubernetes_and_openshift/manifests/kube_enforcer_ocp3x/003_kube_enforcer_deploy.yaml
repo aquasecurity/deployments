@@ -42,12 +42,14 @@ spec:
               port: 8080
             initialDelaySeconds: 60
             periodSeconds: 30
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
               path: /readyz
               port: 8080
             initialDelaySeconds: 60
             periodSeconds: 30
+            timeoutSeconds: 5
           ports:
             - containerPort: 8443
               protocol: TCP
