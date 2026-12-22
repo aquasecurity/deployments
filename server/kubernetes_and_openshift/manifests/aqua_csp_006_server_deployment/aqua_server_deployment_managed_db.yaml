@@ -156,6 +156,12 @@ spec:
             secretKeyRef:
               key: password
               name: aqua-audit-db
+        - name: AQUA_ENVOY_XDS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: token
+              name: envoy-route-token
+              optional: true
       #   volumeMounts:
       #   - mountPath: /opt/aquasec/ssl
       #     name: aqua-grpc-gateway
