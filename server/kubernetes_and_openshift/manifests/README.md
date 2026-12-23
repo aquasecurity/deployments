@@ -172,6 +172,108 @@ kubectl apply -f https://raw.githubusercontent.com/aquasecurity/deployments/2022
 kubectl apply -f https://raw.githubusercontent.com/aquasecurity/deployments/2022.4/server/kubernetes_and_openshift/manifests/aqua_csp_007_networking/envoy/004_envoy-deployment.yaml
 ```
 
+### Forensic artifact storage
+
+Enforcers can upload forensic file evidence and selective memory dumps to an S3 bucket you own (AWS S3, or an S3-compatible store such as MinIO). The bucket, region, endpoint and credential are configured in the Console, under **Settings > Enforcers > Artifact Storage**, and can be changed there without redeploying. No manifest takes a bucket, a region, an endpoint or an access key.
+
+Uploads go through Envoy, so complete **Use an Ingress (Envoy)** first. Requires Console, Gateway and Envoy images that include SLK-129250.
+
+**Step 1. Create the token the Gateway and Envoy share.**
+
+```SHELL
+kubectl -n aqua create secret generic envoy-route-token --from-literal=token="$(openssl rand -hex 24)"
+```
+
+**Step 2. Give the token to the Gateway and to Envoy.** The server and Envoy Deployments in this branch read it from the Secret. On an existing installation apply them again (the file you installed from, `aqua_server_deployment_managed_db.yaml` or `aqua_server_deployment_packaged_db.yaml`, and `004_envoy-deployment.yaml` or `004b_envoy-deployment.yaml`; applying the stock file replaces changes you made to your copy, so apply your edited copy after adding the `AQUA_ENVOY_XDS_TOKEN` entry that reads the `envoy-route-token` Secret, as in the stock files), then restart the Gateway and wait for it to be ready. The restart is needed even when applying changed nothing, because a running pod does not pick up a Secret created after it started. Envoy keeps its fixed route until the next step.
+
+```SHELL
+kubectl -n aqua rollout restart deployment/aqua-gateway
+kubectl -n aqua rollout status deployment/aqua-gateway
+```
+
+**Step 3. Make Envoy take its routes from the Gateway.** Apply this ConfigMap instead of `003_envoy-configmap.yaml`, then restart Envoy. Do this only after step 2: an Envoy that takes its routes from the Gateway accepts no Enforcer connection until a Gateway holding the same token answers it.
+
+```SHELL
+kubectl apply -f https://raw.githubusercontent.com/aquasecurity/deployments/2022.4/server/kubernetes_and_openshift/manifests/aqua_csp_007_networking/envoy/003b_envoy-configmap-forensic-uploads.yaml
+kubectl -n aqua rollout restart deployment/envoy
+```
+
+**Step 4. Point the Enforcers at Envoy.** Set `AQUA_SERVER` in the Enforcer ConfigMap to the address of the `aqua-lb` service and its port. Enforcers that connect straight to the Gateway cannot upload.
+
+**Step 5. Configure the storage in the Console.** Open **Settings > Enforcers > Artifact Storage**, fill in the bucket, run **Test connection**, and save. The card shows **Upload proxy: Connected** once Envoy has the routes for the saved bucket. A later change in the Console reaches Envoy within about half a minute, with no restart. Envoy never holds a storage credential.
+
+**Optional mounts.** Both are mounted into the `aqua-web` and `aqua-gateway` containers, at the same path in each, and the path is then entered in the Console.
+
+* An AWS shared credentials file, from a Secret, for the **Mounted credentials file** credential source.
+* The CA bundle (PEM) of a store with a private certificate, from a ConfigMap, for **CA bundle path**.
+
+```yaml
+        volumeMounts:
+        - name: forensic-storage-credentials
+          mountPath: /etc/aqua/forensic-storage/credentials
+          readOnly: true
+        - name: forensic-storage-ca
+          mountPath: /etc/aqua/forensic-storage/ca
+          readOnly: true
+      volumes:
+      - name: forensic-storage-credentials
+        secret:
+          secretName: <credentials-secret>
+      - name: forensic-storage-ca
+        configMap:
+          name: <ca-bundle-configmap>
+```
+
+**Notes**
+
+* If you set `SCALOCK_ENCRYPTION_KEY`, set the same value on the Console and on the Gateway. The Console encrypts a stored access key with it and the Gateway decrypts it to sign uploads.
+* When upgrading, roll the Gateway before Envoy. An Envoy that takes its routes from a Gateway that does not serve them yet forwards nothing until the Gateway is upgraded.
+* Without the `envoy-route-token` Secret and the `003b` ConfigMap nothing changes: Envoy keeps its fixed route to the Gateway.
+
+**Bucket permissions.** The identity Aqua uses needs these actions and nothing else:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:PutObjectTagging", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::<bucket>/file-evidence/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": "arn:aws:s3:::<bucket>",
+      "Condition": { "StringLike": { "s3:prefix": ["file-evidence/*"] } }
+    }
+  ]
+}
+```
+
+`s3:DeleteObject` is only used to remove the object the connection test writes; without it the test reports a warning and everything else works. Without `s3:ListBucket` the store answers 403 instead of 404 for an object that does not exist, and the Console reports that as an error rather than as a missing artifact.
+
+**Retention.** Aqua never deletes an artifact, so the bucket needs lifecycle rules or nothing is ever removed. Selective memory dumps are uploaded under `file-evidence/selective_memory_dump/` with the tag `selective-mem-dump-ttl`, whose value is the retention set in the Console followed by `d` (for example `7d`); add one rule per retention value you use. Forensic file evidence is uploaded under `file-evidence/` with no tag; expire it with a prefix rule. When two rules match an object, the store applies the shorter expiry.
+
+```json
+{
+  "Rules": [
+    {
+      "ID": "aqua-memory-dumps-7d",
+      "Status": "Enabled",
+      "Filter": { "And": { "Prefix": "file-evidence/selective_memory_dump/", "Tags": [{ "Key": "selective-mem-dump-ttl", "Value": "7d" }] } },
+      "Expiration": { "Days": 7 }
+    },
+    {
+      "ID": "aqua-file-evidence",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "file-evidence/" },
+      "Expiration": { "Days": 90 }
+    }
+  ]
+}
+```
+
 ### Use an OpenShift route
 
 ```SHELL

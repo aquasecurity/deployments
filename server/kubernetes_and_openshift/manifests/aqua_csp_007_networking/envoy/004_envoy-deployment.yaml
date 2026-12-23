@@ -39,6 +39,12 @@ spec:
         env:
         - name: ENVOY_UID
           value: "0"
+        - name: AQUA_ENVOY_XDS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              key: token
+              name: envoy-route-token
+              optional: true
         imagePullPolicy: IfNotPresent
         ports:
         - name: https
